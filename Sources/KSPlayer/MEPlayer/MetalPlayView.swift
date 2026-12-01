@@ -7,6 +7,7 @@
 
 import AVFoundation
 import Combine
+import CoreImage
 import CoreMedia
 #if canImport(MetalKit)
 import MetalKit
@@ -20,6 +21,9 @@ public protocol VideoOutput: FrameOutput {
     var options: KSOptions { get set }
     var displayLayer: AVSampleBufferDisplayLayer { get }
     var pixelBuffer: PixelBufferProtocol? { get }
+    /// Denia fork: supplies the subtitle parts active at a playback
+    /// time so the output can burn bitmap subtitles into PiP frames.
+    var subtitlePartsProvider: ((TimeInterval) -> [SubtitlePart])? { get set }
     init(options: KSOptions)
     func invalidate()
     func readNextFrame()
@@ -54,6 +58,9 @@ public final class MetalPlayView: UIView, VideoOutput {
     }
 
     public private(set) var pixelBuffer: PixelBufferProtocol?
+    /// Denia fork: see VideoOutput.subtitlePartsProvider.
+    public var subtitlePartsProvider: ((TimeInterval) -> [SubtitlePart])?
+    private let burnInContext = CIContext()
     /// 用displayLink会导致锁屏无法draw，
     /// 用DispatchSourceTimer的话，在播放4k视频的时候repeat的时间会变长,
     /// 用MTKView的draw(in:)也是不行，会卡顿
@@ -192,6 +199,9 @@ extension MetalPlayView {
                     pixelBuffer.aspectRatio = CGSize(width: dar.width, height: dar.height * par.width / par.height)
                 }
                 checkFormatDescription(pixelBuffer: pixelBuffer)
+                if options.isPictureInPictureActive {
+                    burnInSubtitles(pixelBuffer: pixelBuffer, time: cmtime)
+                }
                 set(pixelBuffer: pixelBuffer, time: cmtime)
             } else {
                 if !displayView.isHidden {
@@ -230,6 +240,46 @@ extension MetalPlayView {
                 addSubview(displayView)
             }
             formatDescription = pixelBuffer.formatDescription
+        }
+    }
+
+    /// Denia fork: composite the currently active bitmap subtitle parts
+    /// into the frame itself, in place. Only called while PiP is active:
+    /// the PiP window renders this layer's frames verbatim, so the
+    /// subtitle overlay view never reaches it - burning the subtitle in
+    /// is the only way PiP can show bitmap (PGS) subtitles. This path
+    /// only ever receives VideoToolbox-produced CVPixelBuffers (software
+    /// frames have no cvPixelBuffer and take the Metal path), so drawing
+    /// into the buffer cannot corrupt decoder reference frames.
+    /// Placement mirrors the fullscreen overlay (SubtitlePart.subtitleView
+    /// + UIImage.fitRect): scale down to fit, never up, centered
+    /// horizontally, bottom aligned.
+    private func burnInSubtitles(pixelBuffer: CVPixelBuffer, time: CMTime) {
+        guard let subtitlePartsProvider else { return }
+        let parts = subtitlePartsProvider(time.seconds)
+        guard !parts.isEmpty else { return }
+        let frameWidth = CGFloat(CVPixelBufferGetWidth(pixelBuffer))
+        let frameHeight = CGFloat(CVPixelBufferGetHeight(pixelBuffer))
+        guard frameWidth > 0, frameHeight > 0 else { return }
+        var composited = CIImage(cvPixelBuffer: pixelBuffer)
+        var drew = false
+        for part in parts {
+            #if canImport(UIKit)
+            guard let cgImage = part.image?.cgImage else { continue }
+            let imageWidth = CGFloat(cgImage.width)
+            let imageHeight = CGFloat(cgImage.height)
+            guard imageWidth > 0, imageHeight > 0 else { continue }
+            let scale = min(min(frameWidth / imageWidth, frameHeight / imageHeight), 1)
+            let offsetX = (frameWidth - imageWidth * scale) / 2
+            let subtitle = CIImage(cgImage: cgImage)
+                .transformed(by: CGAffineTransform(scaleX: scale, y: scale)
+                    .concatenating(CGAffineTransform(translationX: offsetX, y: 0)))
+            composited = subtitle.composited(over: composited)
+            drew = true
+            #endif
+        }
+        if drew {
+            burnInContext.render(composited, to: pixelBuffer)
         }
     }
 

@@ -473,7 +473,13 @@ extension KSPlayerLayer: MediaPlayerDelegate {
 
 @available(tvOS 14.0, *)
 extension KSPlayerLayer: AVPictureInPictureControllerDelegate {
+    public func pictureInPictureControllerDidStartPictureInPicture(_: AVPictureInPictureController) {
+        // Denia fork: frames must carry their subtitles from now on.
+        options.isPictureInPictureActive = true
+    }
+
     public func pictureInPictureControllerDidStopPictureInPicture(_: AVPictureInPictureController) {
+        options.isPictureInPictureActive = false
         player.pipController?.stop(restoreUserInterface: false)
     }
 

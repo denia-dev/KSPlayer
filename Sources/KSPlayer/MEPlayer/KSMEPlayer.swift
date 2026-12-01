@@ -129,6 +129,7 @@ public class KSMEPlayer: NSObject {
         audioOutput.renderSource = playerItem
         videoOutput?.renderSource = playerItem
         videoOutput?.displayLayerDelegate = self
+        wireSubtitleBurnIn()
         #if !os(macOS)
         NotificationCenter.default.addObserver(self, selector: #selector(audioRouteChange), name: AVAudioSession.routeChangeNotification, object: AVAudioSession.sharedInstance())
         if #available(tvOS 15.0, iOS 15.0, *) {
@@ -331,6 +332,23 @@ extension KSMEPlayer: MediaPlayerProtocol {
         audioOutput.renderSource = playerItem
         videoOutput?.renderSource = playerItem
         videoOutput?.options = options
+        wireSubtitleBurnIn()
+    }
+
+    /// Denia fork: feed the enabled embedded subtitle track's parts to
+    /// the video output, so MetalPlayView can burn bitmap subtitles
+    /// into frames while picture-in-picture is active. The subtitle
+    /// UI's delay settings are not applied here; the fullscreen overlay
+    /// path keeps its own timing.
+    private func wireSubtitleBurnIn() {
+        videoOutput?.subtitlePartsProvider = { [weak self] time in
+            guard let self,
+                  let track = tracks(mediaType: .subtitle).first(where: { $0.isEnabled }) as? FFmpegAssetTrack
+            else {
+                return []
+            }
+            return track.search(for: time)
+        }
     }
 
     public var currentPlaybackTime: TimeInterval {

@@ -73,6 +73,12 @@ open class KSOptions {
     // sutile
     public var autoSelectEmbedSubtitle = true
     public var isSeekImageSubtitle = false
+    /// Denia fork: true while picture-in-picture is running. Set by
+    /// KSPlayerLayer's PiP delegate callbacks. MetalPlayView reads it:
+    /// PiP shows the sample-buffer layer's frames verbatim (no subtitle
+    /// overlay), so while it is true, bitmap subtitles are burned into
+    /// each frame before the frame is enqueued.
+    public var isPictureInPictureActive = false
     // video
     public var display = DisplayEnum.plane
     public var videoDelay = 0.0 // s
